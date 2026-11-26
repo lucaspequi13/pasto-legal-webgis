@@ -22,6 +22,18 @@ Pasto Legal ──link com a fazenda──▶ WebGIS ──▶ produtor desenha 
      └── aviso + "confirma?" no WhatsApp ◀──────────┘ (o chat é quem grava os piquetes)
 ```
 
+## Sugestões do segmentador (prova de conceito)
+
+Demo: https://lucaspequi13.github.io/pasto-legal-webgis/#fazenda=itapirapua
+
+Os pastos achados no satélite pelo ParcelAnything (Vinícius) aparecem **tracejados em azul**.
+Tocar → "✓ É piquete" (vira "Piquete n", com as mesmas regras do desenho) · "✗ Não é" · "Juntar com vizinho".
+"✓ Aceitar todos" cria todos de uma vez (numerados de norte a sul). Depois, tudo continua editável.
+Sugestão não aceita não é salva nem entra no "Terminei".
+
+Gerar outra fazenda de teste a partir do `results/` do ParcelAnything:
+`python webgis/scripts/exportar_sugestoes.py <pasta-da-fazenda> <apelido> "<Nome>"` → abre com `#fazenda=<apelido>`.
+
 ## Regras do mapa
 
 | Regra | Comportamento |

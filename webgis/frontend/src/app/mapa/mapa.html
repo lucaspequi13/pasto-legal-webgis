@@ -39,7 +39,10 @@
 <div class="barra">
   @switch (modo()) {
     @case ('parado') {
-      <button type="button" class="btn primario" (click)="iniciarPiquete()">+ Novo piquete</button>
+      @if (nSugestoes()) {
+        <button type="button" class="btn sugestao" (click)="aceitarTodas()">✓ Aceitar todos ({{ nSugestoes() }})</button>
+      }
+      <button type="button" class="btn" [class.primario]="!nSugestoes()" (click)="iniciarPiquete()">+ Novo piquete</button>
       <button type="button" class="btn" (click)="iniciarAlfinete()">+ Alfinete</button>
       <button type="button" class="btn" (click)="voltar()" [disabled]="!podeVoltar()" title="Voltar (Ctrl+Z)">↶ Voltar</button>
       <button type="button" class="btn" (click)="refazer()" [disabled]="!podeRefazer()" title="Refazer (Ctrl+Shift+Z)">↷ Refazer</button>
@@ -59,6 +62,10 @@
               role="switch" [attr.aria-checked]="ima()"><span class="chave" aria-hidden="true"></span>Grudar Piquetes</button>
       <button type="button" class="btn" (click)="cancelarDesenho()">Cancelar</button>
     }
+    @case ('juntar') {
+      <span class="dica">{{ toque ? 'Toque' : 'Clique' }} na área vizinha para juntar.</span>
+      <button type="button" class="btn" (click)="cancelarJuntar()">Cancelar</button>
+    }
     @case ('alfinete') {
       <span class="dica">{{ toque ? 'Toque' : 'Clique' }} onde fica o bebedouro (ou outro ponto).</span>
       <button type="button" class="btn" (click)="cancelarDesenho()">Cancelar</button>
@@ -76,6 +83,14 @@
       <button type="button" class="fechar" (click)="limparSelecao()" aria-label="Fechar">×</button>
     </div>
 
+    @if (sel.tipo === 'suggestion') {
+      <p class="ajuda">O satélite achou esta área. É um piquete seu?</p>
+      <div class="acoes-cartao">
+        <button type="button" class="btn concluir" (click)="aceitarSelecionada()">✓ É piquete</button>
+        <button type="button" class="btn" (click)="recusarSelecionada()">✗ Não é</button>
+      </div>
+      <button type="button" class="btn" (click)="iniciarJuntar()">Juntar com vizinho</button>
+    } @else {
     @if (sel.tipo === 'pin') {
       <label>Tipo
         <select [value]="sel.pinType" (change)="mudarTipoAlfinete($any($event.target).value)">
@@ -94,7 +109,11 @@
       @if (sel.tipo === 'paddock') { Arraste os pontos laranja para ajustar o desenho. }
       @else { Arraste o alfinete para mudar de lugar. }
     </p>
+    @if (sel.tipo === 'paddock') {
+      <button type="button" class="btn" (click)="iniciarJuntar()">Juntar com vizinho</button>
+    }
     <button type="button" class="btn perigo" (click)="apagarSelecionado()">Apagar</button>
+    }
   </div>
 }
 

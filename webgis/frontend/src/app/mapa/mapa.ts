@@ -39,6 +39,15 @@ const SATELITE_IDS = ['satellite-v2', 'satellite-v4', 'satellite'];
 // Fazenda de teste exportada do Pasto Legal (dev) — ver webgis/scripts/exportar_fazenda.py.
 // Só é usada no modo demonstração (sem #t= na URL), como na demo do GitHub Pages.
 const FAZENDA_URL = 'fazenda-teste.geojson';
+
+/**
+ * Fazenda do modo demonstração: "#fazenda=itapirapua" abre demo-itapirapua.geojson
+ * (com sugestões do segmentador; ver webgis/scripts/exportar_sugestoes.py).
+ */
+function fazendaDemoUrl(): string {
+  const nome = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('fazenda');
+  return nome && /^[a-z0-9-]{1,40}$/.test(nome) ? `demo-${nome}.geojson` : FAZENDA_URL;
+}
 /** Espera depois da última edição antes de salvar (salvar automático). */
 const ESPERA_SALVAR_MS = 1000;
 /** Quantos passos o "↶ Voltar" guarda. */
@@ -106,6 +115,7 @@ function estiloFeicao(f: FeatureLike): Style {
     return new Style({ stroke: new Stroke({ color: '#FFD60A', width: 4 }) }); // cerca
   }
   if (tipo === 'pin') return estiloAlfinete(f, false);
+  if (tipo === 'suggestion') return estiloSugestao(f, false);
   return new Style({
     stroke: new Stroke({ color: '#FFFFFF', width: 2 }),
     fill: new Fill({ color: 'rgba(255, 255, 255, 0.15)' }),
@@ -113,9 +123,27 @@ function estiloFeicao(f: FeatureLike): Style {
   });
 }
 
+/** Sugestão do segmentador: tracejado azul-claro, com a área. Ainda não é piquete. */
+function estiloSugestao(f: FeatureLike, selecionado: boolean): Style {
+  const ha = Number(f.get('area_ha'));
+  return new Style({
+    stroke: new Stroke({ color: selecionado ? '#FF8A00' : '#4FC3F7', width: selecionado ? 4 : 2, lineDash: [8, 6] }),
+    fill: new Fill({ color: selecionado ? 'rgba(255, 138, 0, 0.30)' : 'rgba(79, 195, 247, 0.12)' }),
+    text: new Text({
+      text: Number.isFinite(ha) ? `${ha.toLocaleString('pt-BR', { maximumFractionDigits: 1 })} ha` : '?',
+      overflow: true,
+      font: `600 ${selecionado ? 15 : 13}px system-ui, sans-serif`,
+      fill: new Fill({ color: '#E1F5FE' }),
+      stroke: new Stroke({ color: '#000000', width: 3 }),
+    }),
+    zIndex: selecionado ? 100 : 5,
+  });
+}
+
 /** Selecionado: laranja, mais forte e por cima dos outros. */
 function estiloSelecionado(f: FeatureLike): Style {
   if (f.get('feature_type') === 'pin') return estiloAlfinete(f, true);
+  if (f.get('feature_type') === 'suggestion') return estiloSugestao(f, true);
   return new Style({
     stroke: new Stroke({ color: '#FF8A00', width: 4 }),
     fill: new Fill({ color: 'rgba(255, 138, 0, 0.35)' }),
@@ -135,7 +163,7 @@ function lerIma(): boolean {
 // ---------- componente ----------
 
 interface InfoSelecionado {
-  tipo: 'paddock' | 'pin';
+  tipo: 'paddock' | 'pin' | 'suggestion';
   rotulo: string;
   nome: string;
   padrao: string;
@@ -179,7 +207,11 @@ export class Mapa implements AfterViewInit, OnDestroy {
   protected readonly fazenda = signal<{ nome: string; areaHa: string } | null>(null);
   protected readonly aviso = signal<string | null>(null);
   protected readonly nota = signal<string | null>(null);
-  protected readonly modo = signal<'parado' | 'piquete' | 'alfinete'>('parado');
+  protected readonly modo = signal<'parado' | 'piquete' | 'alfinete' | 'juntar'>('parado');
+  /** Quantas sugestões do segmentador ainda estão no mapa (nem aceitas nem recusadas). */
+  protected readonly nSugestoes = signal(0);
+  /** Primeiro item escolhido no "Juntar com…"; o próximo toque escolhe o vizinho. */
+  private juntarA?: Feature<Geometry>;
   protected readonly selecionado = signal<InfoSelecionado | null>(null);
   protected readonly resumo = signal<Resumo | null>(null);
   private notaTimer?: ReturnType<typeof setTimeout>;
@@ -258,18 +290,25 @@ export class Mapa implements AfterViewInit, OnDestroy {
   }
 
   private async carregarFazenda(): Promise<void> {
+    const url = fazendaDemoUrl();
     try {
-      const resp = await fetch(FAZENDA_URL);
+      const resp = await fetch(url);
       if (!resp.ok) {
-        this.aviso.set(`Não achei ${FAZENDA_URL} (${resp.status}). Rode webgis/scripts/exportar_fazenda.py.`);
+        this.aviso.set(`Não achei ${url} (${resp.status}). Rode webgis/scripts/exportar_fazenda.py.`);
         return;
       }
       const features = this.fmt.readFeatures(await resp.json()) as Feature<Geometry>[];
       this.numerarPiquetes(features);
-      features.forEach((f, i) => f.setId(`chat-${i}`));
+      features.forEach((f, i) => {
+        if (f.get('feature_type') !== 'suggestion') f.setId(`chat-${i}`); // sugestões mantêm o id do arquivo
+      });
       this.fonte.addFeatures(features);
+      this.contarSugestoes();
+      if (this.nSugestoes()) {
+        this.mostrarNota(`Achamos ${this.nSugestoes()} pastos no satélite. Toque em um para aceitar, ou “Aceitar todos”.`);
+      }
       for (const f of features) {
-        if (f.get('feature_type') === 'rural_property') continue;
+        if (f.get('feature_type') === 'rural_property' || f.get('feature_type') === 'suggestion') continue;
         this.inicial.set(String(f.getId()), { rotulo: rotulo(f), geom: this.geomTexto(f) });
       }
       const propriedade = features.find((f) => f.get('feature_type') === 'rural_property');
@@ -567,10 +606,17 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.select = new Select({
       condition: click,
       style: estiloSelecionado,
-      filter: (f) => f.get('feature_type') === 'paddock' || f.get('feature_type') === 'pin',
+      filter: (f) => ['paddock', 'pin', 'suggestion'].includes(f.get('feature_type')),
       hitTolerance: this.toque ? 14 : 5,
     });
-    this.select.on('select', () => this.atualizarCartao());
+    this.select.on('select', () => {
+      const f = this.selecionadoAtual();
+      if (this.modo() === 'juntar' && f) {
+        this.juntarCom(f);
+        return;
+      }
+      this.atualizarCartao();
+    });
 
     // Editar: arrastar vértices do piquete (ou mover o alfinete) selecionado.
     this.modify = new Modify({ features: this.select.getFeatures(), pixelTolerance: this.toque ? 22 : 10 });
@@ -606,7 +652,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
       if (this.modo() !== 'parado' || !this.map) return;
       const sobre = this.map.forEachFeatureAtPixel(
         evt.pixel,
-        (f) => (f.get('feature_type') === 'paddock' || f.get('feature_type') === 'pin' ? true : undefined),
+        (f) => (['paddock', 'pin', 'suggestion'].includes(f.get('feature_type')) ? true : undefined),
         { hitTolerance: 5 },
       );
       const alvo = this.map.getTargetElement();
@@ -620,8 +666,20 @@ export class Mapa implements AfterViewInit, OnDestroy {
 
   private atualizarCartao(): void {
     const f = this.selecionadoAtual();
+    // Sugestão não se edita ponto a ponto: primeiro aceita, depois ajusta.
+    this.modify?.setActive(!!f && f.get('feature_type') !== 'suggestion' && this.modo() === 'parado');
     if (!f || !this.fonte.hasFeature(f)) {
       this.selecionado.set(null);
+      return;
+    }
+    if (f.get('feature_type') === 'suggestion') {
+      this.selecionado.set({
+        tipo: 'suggestion',
+        rotulo: 'Pasto achado no satélite',
+        nome: '',
+        padrao: '',
+        areaHa: areaHa(this.poly(f)).toLocaleString('pt-BR', { maximumFractionDigits: 2 }),
+      });
       return;
     }
     if (f.get('feature_type') === 'pin') {
@@ -673,6 +731,117 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.limparSelecao();
     this.fonte.removeFeature(f); // o número não é reaproveitado
     this.mostrarNota(`${rotulo(f)} apagado.`);
+    this.registrarPasso();
+  }
+
+  // ---------- sugestões do segmentador ("tocar para aceitar") ----------
+
+  private sugestoes(): Feature<Geometry>[] {
+    return this.fonte.getFeatures().filter((f) => f.get('feature_type') === 'suggestion');
+  }
+
+  private contarSugestoes(): void {
+    this.nSugestoes.set(this.sugestoes().length);
+  }
+
+  /** Sugestão vira piquete de verdade ("Piquete n"), passando pelas mesmas regras do desenho. */
+  private aceitar(f: Feature<Geometry>): boolean {
+    f.setProperties({ feature_type: 'paddock', display_number: this.proximoNumero() });
+    f.unset('area_ha');
+    f.unset('is_pasture');
+    f.unset('engine');
+    f.setId(undefined); // piquete novo: o id vem do servidor
+    if (!this.aplicarRegras(f)) {
+      if (this.fonte.hasFeature(f)) this.fonte.removeFeature(f);
+      return false;
+    }
+    return true;
+  }
+
+  protected aceitarSelecionada(): void {
+    const f = this.selecionadoAtual();
+    if (!f || f.get('feature_type') !== 'suggestion') return;
+    this.limparSelecao();
+    if (this.aceitar(f)) {
+      if (!this.nota()) this.mostrarNota(`Virou o ${rotulo(f)}.`);
+      if (this.fonte.hasFeature(f)) this.selecionar(f);
+    }
+    this.contarSugestoes();
+    this.registrarPasso();
+  }
+
+  /** Aceita todas, de norte a sul e de oeste a leste, para a numeração ficar em ordem no mapa. */
+  protected aceitarTodas(): void {
+    if (this.modo() !== 'parado') return;
+    this.limparSelecao();
+    const ordem = this.sugestoes()
+      .map((f) => ({ f, c: f.getGeometry()?.getExtent() ?? [0, 0, 0, 0] }))
+      .sort((a, b) => b.c[3] - a.c[3] || a.c[0] - b.c[0])
+      .map((x) => x.f);
+    let ok = 0;
+    for (const f of ordem) if (this.aceitar(f)) ok++;
+    this.contarSugestoes();
+    this.mostrarNota(`${ok} piquetes criados. Toque em um para ajustar, juntar ou renomear.`);
+    this.registrarPasso();
+  }
+
+  protected recusarSelecionada(): void {
+    const f = this.selecionadoAtual();
+    if (!f || f.get('feature_type') !== 'suggestion') return;
+    this.limparSelecao();
+    this.fonte.removeFeature(f);
+    this.contarSugestoes();
+    this.mostrarNota('Sugestão descartada.');
+    this.registrarPasso();
+  }
+
+  /** "Juntar com…": o próximo toque escolhe o vizinho. */
+  protected iniciarJuntar(): void {
+    const f = this.selecionadoAtual();
+    if (!f || f.get('feature_type') === 'pin') return;
+    this.juntarA = f;
+    this.modify?.setActive(false);
+    this.modo.set('juntar');
+    this.selecionado.set(null);
+  }
+
+  protected cancelarJuntar(): void {
+    this.juntarA = undefined;
+    if (this.modo() === 'juntar') this.modo.set('parado');
+    this.limparSelecao();
+  }
+
+  /**
+   * Junta A e B num só. Se um deles já é piquete, o resultado é esse piquete (o de menor
+   * número); duas sugestões continuam sugestão. Só junta vizinhos (resultado em uma peça).
+   */
+  private juntarCom(b: Feature<Geometry>): void {
+    const a = this.juntarA;
+    this.juntarA = undefined;
+    this.modo.set('parado');
+    if (!a || a === b || !this.fonte.hasFeature(a) || b.get('feature_type') === 'pin') {
+      this.limparSelecao();
+      return;
+    }
+    const juntos = uniao(this.poly(a), this.poly(b));
+    if (partes(juntos).filter((p) => areaHa(p) * 10_000 >= LASCA_M2).length > 1) {
+      this.limparSelecao();
+      this.mostrarNota('Só dá para juntar áreas vizinhas (que encostam uma na outra).');
+      return;
+    }
+    const piquetes = [a, b].filter((f) => f.get('feature_type') === 'paddock');
+    piquetes.sort((x, y) => Number(x.get('display_number')) - Number(y.get('display_number')));
+    const fica = piquetes[0] ?? a;
+    const sai = fica === a ? b : a;
+    this.limparSelecao();
+    this.fonte.removeFeature(sai);
+    fica.setGeometry(this.geom(juntos));
+    if (fica.get('feature_type') === 'suggestion') {
+      fica.set('area_ha', Number(areaHa(juntos).toFixed(2)));
+    }
+    this.contarSugestoes();
+    this.selecionar(fica);
+    this.mostrarNota(fica.get('feature_type') === 'paddock' ? `Juntei no ${rotulo(fica)}.` : 'Juntei as duas áreas.');
     this.registrarPasso();
   }
 
@@ -755,6 +924,10 @@ export class Mapa implements AfterViewInit, OnDestroy {
 
   @HostListener('document:keydown.escape')
   protected cancelarDesenho(): void {
+    if (this.modo() === 'juntar') {
+      this.cancelarJuntar();
+      return;
+    }
     this.draw?.abortDrawing();
     this.encerrarDesenho();
   }
@@ -877,6 +1050,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.fonte.addFeatures(this.fmt.readFeatures(this.historico[pos]) as Feature<Geometry>[]);
     this.posicao = pos;
     this.atualizarHistorico();
+    this.contarSugestoes();
     this.mostrarNota(mensagem);
   }
 
@@ -908,7 +1082,11 @@ export class Mapa implements AfterViewInit, OnDestroy {
     }
     this.cancelarDesenho();
     this.limparSelecao();
-    const atuais = this.fonte.getFeatures().filter((f) => f.get('feature_type') !== 'rural_property');
+    // Sugestões não aceitas não entram: só o que o produtor confirmou vira piquete.
+    const atuais = this.fonte
+      .getFeatures()
+      .filter((f) => !['rural_property', 'suggestion'].includes(f.get('feature_type')))
+      .sort((a, b) => (Number(a.get('display_number')) || 0) - (Number(b.get('display_number')) || 0));
     const ids = new Set(atuais.map((f) => String(f.getId() ?? '')));
     const novos: string[] = [];
     const alterados: string[] = [];
@@ -926,7 +1104,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
 
     const saida = {
       type: 'FeatureCollection',
-      features: this.fonte.getFeatures().map((f) => {
+      features: this.fonte.getFeatures().filter((f) => f.get('feature_type') !== 'suggestion').map((f) => {
         const obj = this.fmt.writeFeatureObject(f, { decimals: 7 });
         const tipo = f.get('feature_type');
         obj.properties = {
