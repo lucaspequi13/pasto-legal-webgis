@@ -10,7 +10,14 @@
 @if (fazenda(); as faz) {
   <div class="topo">
     <strong>{{ faz.nome }}</strong> · {{ faz.areaHa }} ha
-    @if (!comApi) { <span class="estado erro">modo demonstração: nada é salvo</span> }
+    @if (!comApi) {
+      <span class="estado erro">modo demonstração: nada é salvo</span>
+      <select class="demo" aria-label="Fazenda de demonstração" (change)="trocarDemo($any($event.target).value)">
+        @for (d of fazendasDemo; track d.id) {
+          <option [value]="d.id" [selected]="d.id === demoAtual">{{ d.nome }}</option>
+        }
+      </select>
+    }
     @if (comApi && !somenteLeitura()) {
       <span class="estado" [class]="'estado ' + salvar()">
         @switch (salvar()) {

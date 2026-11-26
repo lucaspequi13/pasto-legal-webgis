@@ -25,6 +25,7 @@
 .btn.perigo { background: #fdecea; color: #b3261e; }
 .btn.sugestao { background: #0277BD; color: #fff; }
 .acoes-cartao { display: flex; gap: 8px; }
+.topo .demo { margin-left: 8px; padding: 4px 6px; font-size: 13px; border-radius: 6px; }
 .acoes-cartao .btn { flex: 1; }
 .btn.ima { display: inline-flex; align-items: center; gap: 8px; }
 /* Interruptor: azul com a bolinha à direita = ligado; cinza com a bolinha à esquerda = desligado. */

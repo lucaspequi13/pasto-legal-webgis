@@ -44,10 +44,21 @@ const FAZENDA_URL = 'fazenda-teste.geojson';
  * Fazenda do modo demonstração: "#fazenda=itapirapua" abre demo-itapirapua.geojson
  * (com sugestões do segmentador; ver webgis/scripts/exportar_sugestoes.py).
  */
-function fazendaDemoUrl(): string {
+function fazendaDemo(): string {
   const nome = new URLSearchParams(window.location.hash.replace(/^#/, '')).get('fazenda');
-  return nome && /^[a-z0-9-]{1,40}$/.test(nome) ? `demo-${nome}.geojson` : FAZENDA_URL;
+  return nome && /^[a-z0-9-]{1,40}$/.test(nome) ? nome : 'teste';
 }
+
+function fazendaDemoUrl(): string {
+  const nome = fazendaDemo();
+  return nome === 'teste' ? FAZENDA_URL : `demo-${nome}.geojson`;
+}
+
+/** Fazendas que dá para escolher no modo demonstração (menu no topo). */
+const FAZENDAS_DEMO = [
+  { id: 'teste', nome: 'Fazenda teste · desenhar à mão' },
+  { id: 'itapirapua', nome: 'Itapirapuã · sugestões do satélite' },
+];
 /** Espera depois da última edição antes de salvar (salvar automático). */
 const ESPERA_SALVAR_MS = 1000;
 /** Quantos passos o "↶ Voltar" guarda. */
@@ -210,6 +221,8 @@ export class Mapa implements AfterViewInit, OnDestroy {
   protected readonly modo = signal<'parado' | 'piquete' | 'alfinete' | 'juntar'>('parado');
   /** Quantas sugestões do segmentador ainda estão no mapa (nem aceitas nem recusadas). */
   protected readonly nSugestoes = signal(0);
+  protected readonly fazendasDemo = FAZENDAS_DEMO;
+  protected readonly demoAtual = fazendaDemo();
   /** Primeiro item escolhido no "Juntar com…"; o próximo toque escolhe o vizinho. */
   private juntarA?: Feature<Geometry>;
   protected readonly selecionado = signal<InfoSelecionado | null>(null);
@@ -732,6 +745,11 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.fonte.removeFeature(f); // o número não é reaproveitado
     this.mostrarNota(`${rotulo(f)} apagado.`);
     this.registrarPasso();
+  }
+
+  /** Troca a fazenda do modo demonstração (o "#" muda e o mapa recarrega). */
+  protected trocarDemo(id: string): void {
+    window.location.hash = id === 'teste' ? '' : `fazenda=${id}`; // "hashchange" recarrega
   }
 
   // ---------- sugestões do segmentador ("tocar para aceitar") ----------
