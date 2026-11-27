@@ -9,6 +9,7 @@
 
 @if (fazenda(); as faz) {
   <div class="topo">
+    <div class="topo-info">
     <strong>{{ faz.nome }}</strong> · {{ faz.areaHa }} ha
     @if (!comApi) {
       <span class="estado erro">modo demonstração: nada é salvo</span>
@@ -29,6 +30,16 @@
         }
       </span>
     }
+    </div>
+    <!-- Ações que fecham o trabalho: no topo, à direita (pedido do Tiago, 27/11). -->
+    @if (!somenteLeitura() && modo() === 'parado') {
+      <div class="topo-acoes">
+        @if (nSugestoes()) {
+          <button type="button" class="btn sugestao" (click)="aceitarTodas()">✓ Aceitar {{ nSugestoes() }}</button>
+        }
+        <button type="button" class="btn concluir" (click)="terminei()">Terminei</button>
+      </div>
+    }
   </div>
 }
 
@@ -46,16 +57,12 @@
 <div class="barra">
   @switch (modo()) {
     @case ('parado') {
-      @if (nSugestoes()) {
-        <button type="button" class="btn sugestao" (click)="aceitarTodas()">✓ Aceitar todos ({{ nSugestoes() }})</button>
-      }
-      <button type="button" class="btn" [class.primario]="!nSugestoes()" (click)="iniciarPiquete()">+ Novo piquete</button>
-      <button type="button" class="btn" (click)="iniciarAlfinete()">+ Alfinete</button>
-      <button type="button" class="btn" (click)="voltar()" [disabled]="!podeVoltar()" title="Voltar (Ctrl+Z)">↶ Voltar</button>
-      <button type="button" class="btn" (click)="refazer()" [disabled]="!podeRefazer()" title="Refazer (Ctrl+Shift+Z)">↷ Refazer</button>
-      <button type="button" class="btn concluir" (click)="terminei()">Terminei</button>
-      <button type="button" class="btn ima" [class.desligado]="!ima()" (click)="alternarIma()"
-              role="switch" [attr.aria-checked]="ima()"><span class="chave" aria-hidden="true"></span>Grudar Piquetes</button>
+      <button type="button" class="btn primario novo" (click)="iniciarPiquete()">+ Novo piquete</button>
+      <button type="button" class="btn pequeno" (click)="iniciarAlfinete()" title="Novo alfinete" aria-label="Novo alfinete">+ 📍</button>
+      <div class="grupo-desfazer" role="group" aria-label="Voltar e refazer">
+        <button type="button" class="btn" (click)="voltar()" [disabled]="!podeVoltar()" title="Voltar (Ctrl+Z)" aria-label="Voltar">↶</button>
+        <button type="button" class="btn" (click)="refazer()" [disabled]="!podeRefazer()" title="Refazer (Ctrl+Shift+Z)" aria-label="Refazer">↷</button>
+      </div>
     }
     @case ('piquete') {
       @if (toque) {

@@ -318,7 +318,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
       this.fonte.addFeatures(features);
       this.contarSugestoes();
       if (this.nSugestoes()) {
-        this.mostrarNota(`Achamos ${this.nSugestoes()} pastos no satélite. Toque em um para aceitar, ou “Aceitar todos”.`);
+        this.mostrarNota(`Achamos ${this.nSugestoes()} pastos no satélite. Toque em um para aceitar, ou em “Aceitar” lá em cima.`);
       }
       for (const f of features) {
         if (f.get('feature_type') === 'rural_property' || f.get('feature_type') === 'suggestion') continue;

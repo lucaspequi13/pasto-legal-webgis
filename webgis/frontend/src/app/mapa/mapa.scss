@@ -28,6 +28,14 @@
 .topo .demo { margin-left: 8px; padding: 4px 6px; font-size: 13px; border-radius: 6px; }
 .acoes-cartao .btn { flex: 1; }
 .btn.ima { display: inline-flex; align-items: center; gap: 8px; }
+.topo-acoes { display: flex; gap: 6px; }
+.topo-acoes .btn { padding: 8px 12px; font-size: 14px; }
+.btn.pequeno { padding-left: 12px; padding-right: 12px; }
+/* Voltar e Refazer juntos: um botão duplo. */
+.grupo-desfazer { display: inline-flex; }
+.grupo-desfazer .btn { border-radius: 0; min-width: 44px; }
+.grupo-desfazer .btn:first-child { border-radius: 8px 0 0 8px; border-right: 1px solid rgba(0, 0, 0, 0.15); }
+.grupo-desfazer .btn:last-child { border-radius: 0 8px 8px 0; }
 /* Interruptor: azul com a bolinha à direita = ligado; cinza com a bolinha à esquerda = desligado. */
 .chave {
   position: relative; flex: none; width: 34px; height: 20px; border-radius: 10px;
@@ -42,6 +50,7 @@
 
 .topo {
   position: absolute; top: 12px; right: 12px; z-index: 10;
+  display: flex; align-items: center; gap: 12px;
   background: rgba(30, 42, 38, 0.92); color: #fff; padding: 8px 14px; border-radius: 10px; font-size: 15px;
 }
 
@@ -95,20 +104,28 @@ input, select { font: 14px system-ui, sans-serif; padding: 8px; border: 1px soli
 /* ---------- celular ---------- */
 @media (max-width: 640px), (pointer: coarse) {
   :host { height: 100dvh; font-size: 16px; }
-  .topo { left: 8px; right: 8px; top: 8px; font-size: 14px; text-align: center; }
+  .topo { left: 8px; right: 8px; top: 8px; font-size: 14px; justify-content: space-between; padding: 8px 10px; }
+  .topo-info { flex: 1 1 0; min-width: 0; font-size: 13px; }
+  .topo-acoes { flex: none; flex-direction: column; gap: 6px; }
+  .topo-acoes .btn { min-height: 40px; padding: 6px 12px; font-size: 15px; flex: none; }
+  .topo .demo { display: block; width: 100%; margin: 4px 0 0; padding: 6px; font-size: 14px; }
   .estado { display: block; margin: 2px 0 0; }
   .barra {
     left: 8px; right: 8px; bottom: max(8px, env(safe-area-inset-bottom)); transform: none;
     flex-wrap: wrap; justify-content: center; gap: 8px; padding: 10px;
   }
+  .barra .btn.novo { flex: 2 1 auto; }
+  .barra .btn.pequeno, .grupo-desfazer .btn { flex: none; }
+  .grupo-desfazer { flex: none;
+  }
   .dica { flex-basis: 100%; text-align: center; font-size: 15px; }
   .btn { padding: 14px 18px; font-size: 16px; min-height: 48px; flex: 1 1 auto; }
   .cartao {
-    top: auto; left: 8px; right: 8px; bottom: 150px; width: auto;
+    top: auto; left: 8px; right: 8px; bottom: 96px; width: auto;
     border-left: 0; border-top: 6px solid #FF8A00;
   }
   input, select { font-size: 16px; padding: 12px; } /* 16px: o iPhone não dá zoom ao focar */
   .fechar { font-size: 28px; padding: 0 6px; }
-  .nota, .aviso { top: 84px; max-width: 92%; }
+  .nota, .aviso { top: 110px; max-width: 92%; }
   .travado { left: 8px; right: 8px; transform: none; max-width: none; }
 }
