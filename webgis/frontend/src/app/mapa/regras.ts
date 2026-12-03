@@ -6,10 +6,11 @@
  *
  * Funções puras com Turf.js: sem OpenLayers e sem Angular, para testar e levar para a API depois.
  */
-import type { Feature, MultiPolygon, Point, Polygon } from 'geojson';
+import type { Feature, LineString, MultiPolygon, Point, Polygon } from 'geojson';
 import {
   area,
   booleanPointInPolygon,
+  buffer,
   difference,
   featureCollection,
   intersect,
@@ -131,4 +132,23 @@ export function pontoDentro(ponto: Feature<Point>, cerca: Poligono): boolean {
 
 export function areaHa(p: Poligono): number {
   return area(p) / 10_000;
+}
+
+/**
+ * Divide a área por uma linha riscada de uma borda à outra (ferramenta ✂ Dividir).
+ * A linha vira uma faixa de ~5 cm que é tirada da área; o que sobra são os pedaços,
+ * do maior para o menor. Lascas (< LASCA_M2) são juntadas ao maior pedaço.
+ * Menos de 2 pedaços = a linha não atravessou a área: devolve [].
+ */
+export function dividirPorLinha(p: Poligono, linha: Feature<LineString>): Poligono[] {
+  const faixa = buffer(linha, 0.05, { units: 'meters' }) as Poligono | undefined;
+  if (!faixa) return [];
+  const resto = diferenca(p, faixa);
+  if (!resto) return [];
+  const grandes = partes(resto).filter((x) => area(x) >= LASCA_M2);
+  if (grandes.length < 2) return [];
+  const lascas = partes(resto).filter((x) => area(x) < LASCA_M2);
+  let [maior, ...outros] = grandes;
+  for (const l of lascas) maior = uniao(maior, l);
+  return [maior, ...outros];
 }

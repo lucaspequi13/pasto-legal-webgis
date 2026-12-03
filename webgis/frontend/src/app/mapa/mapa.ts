@@ -18,11 +18,11 @@ import Select from 'ol/interaction/Select';
 import Modify from 'ol/interaction/Modify';
 import DoubleClickZoom from 'ol/interaction/DoubleClickZoom';
 import { getArea } from 'ol/sphere';
-import { LineString, Point, Polygon } from 'ol/geom';
+import { LineString, MultiPolygon, Point, Polygon } from 'ol/geom';
 import type { EventsKey } from 'ol/events';
 import { unByKey } from 'ol/Observable';
 import { click } from 'ol/events/condition';
-import type { Feature as GjFeature, Geometry as GjGeometry, Point as GjPoint } from 'geojson';
+import type { Feature as GjFeature, Geometry as GjGeometry, LineString as GjLineString, Point as GjPoint } from 'geojson';
 import { environment } from '../../environments/environment';
 import {
   LASCA_M2,
@@ -31,6 +31,7 @@ import {
   areaHa,
   consertar,
   diferenca,
+  dividirPorLinha,
   interseccao,
   partes,
   pontoDentro,
@@ -109,6 +110,17 @@ function haTexto(f: FeatureLike): string {
   return `${ha.toLocaleString('pt-BR', { maximumFractionDigits: ha < 10 ? 1 : 0 })} ha`;
 }
 
+/** Ponto do rótulo: dentro da MAIOR parte (um piquete em 2 pedaços mostra o nome uma vez só). */
+function pontoRotulo(f: FeatureLike): Geometry | undefined {
+  const g = f.getGeometry() as Geometry | undefined;
+  if (g instanceof MultiPolygon) {
+    const maior = g.getPolygons().sort((a, b) => b.getArea() - a.getArea())[0];
+    return maior?.getInteriorPoint();
+  }
+  if (g instanceof Polygon) return g.getInteriorPoint();
+  return g;
+}
+
 function texto(f: FeatureLike, tamanho: number, deslocY = 0): Text {
   const comArea = f.get('feature_type') === 'paddock';
   return new Text({
@@ -134,19 +146,21 @@ function estiloAlfinete(f: FeatureLike, selecionado: boolean): Style {
   });
 }
 
-function estiloFeicao(f: FeatureLike): Style {
+function estiloFeicao(f: FeatureLike): Style | Style[] {
   const tipo = f.get('feature_type');
   if (tipo === 'rural_property') {
     return new Style({ stroke: new Stroke({ color: '#FFD60A', width: 4 }) }); // cerca
   }
   if (tipo === 'pin') return estiloAlfinete(f, false);
   if (tipo === 'suggestion') return estiloSugestao(f, false);
-  return new Style({
-    stroke: new Stroke({ color: '#FFFFFF', width: 2 }),
-    fill: new Fill({ color: 'rgba(255, 255, 255, 0.15)' }),
-    text: texto(f, 14),
-    zIndex: 20, // piquete sempre por cima das sugestões (5): dá para tocar nele
-  });
+  return [
+    new Style({
+      stroke: new Stroke({ color: '#FFFFFF', width: 2 }),
+      fill: new Fill({ color: 'rgba(255, 255, 255, 0.15)' }),
+      zIndex: 20, // piquete sempre por cima das sugestões (5): dá para tocar nele
+    }),
+    new Style({ geometry: pontoRotulo, text: texto(f, 14), zIndex: 21 }),
+  ];
 }
 
 /** Sugestão do segmentador: tracejado azul-claro, com a área. Ainda não é piquete. */
@@ -167,15 +181,17 @@ function estiloSugestao(f: FeatureLike, selecionado: boolean): Style {
 }
 
 /** Selecionado: laranja, mais forte e por cima dos outros. */
-function estiloSelecionado(f: FeatureLike): Style {
+function estiloSelecionado(f: FeatureLike): Style | Style[] {
   if (f.get('feature_type') === 'pin') return estiloAlfinete(f, true);
   if (f.get('feature_type') === 'suggestion') return estiloSugestao(f, true);
-  return new Style({
-    stroke: new Stroke({ color: '#FF8A00', width: 4 }),
-    fill: new Fill({ color: 'rgba(255, 138, 0, 0.35)' }),
-    text: texto(f, 16),
-    zIndex: 100,
-  });
+  return [
+    new Style({
+      stroke: new Stroke({ color: '#FF8A00', width: 4 }),
+      fill: new Fill({ color: 'rgba(255, 138, 0, 0.35)' }),
+      zIndex: 100,
+    }),
+    new Style({ geometry: pontoRotulo, text: texto(f, 16), zIndex: 101 }),
+  ];
 }
 
 function lerIma(): boolean {
@@ -236,6 +252,9 @@ export class Mapa implements AfterViewInit, OnDestroy {
   protected readonly modo = signal<'parado' | 'piquete' | 'alfinete' | 'juntar'>('parado');
   /** Quantas sugestões do segmentador ainda estão no mapa (nem aceitas nem recusadas). */
   protected readonly nSugestoes = signal(0);
+  /** true quando o desenho é uma LINHA de corte (✂ Dividir), não um piquete novo. */
+  protected readonly corte = signal(false);
+  private alvoCorte?: Feature<Geometry>;
   protected readonly fazendasDemo = FAZENDAS_DEMO;
   protected readonly demoAtual = fazendaDemo();
   /** Primeiro item escolhido no "Juntar com…"; o próximo toque escolhe o vizinho. */
@@ -928,6 +947,54 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.iniciarDesenho('piquete');
   }
 
+  /** ✂ Dividir: risca uma linha de borda a borda no piquete (ou sugestão) selecionado. */
+  protected iniciarDividir(): void {
+    const f = this.selecionadoAtual();
+    if (!f || !['paddock', 'suggestion'].includes(f.get('feature_type'))) return;
+    this.alvoCorte = f;
+    this.corte.set(true);
+    this.iniciarDesenho('piquete');
+    if (this.modo() !== 'piquete') {
+      this.corte.set(false); // não conseguiu começar
+      this.alvoCorte = undefined;
+    }
+  }
+
+  private dividir(alvo: Feature<Geometry>, linha: Feature<Geometry>): void {
+    if (!this.fonte.hasFeature(alvo)) return;
+    const gj = this.fmt.writeFeatureObject(linha) as unknown as GjFeature<GjLineString>;
+    const pedacos = dividirPorLinha(this.poly(alvo), gj);
+    if (pedacos.length < 2) {
+      this.mostrarNota('A linha precisa atravessar a área: leve de uma borda até a outra.');
+      this.selecionar(alvo);
+      return;
+    }
+    const [maior, ...outros] = pedacos;
+    alvo.setGeometry(this.geom(maior));
+    const ehPiquete = alvo.get('feature_type') === 'paddock';
+    if (!ehPiquete) alvo.set('area_ha', Number(areaHa(maior).toFixed(2)));
+    const novos = outros.map((p, i) => {
+      if (ehPiquete) return this.novoPiquete(p);
+      const s = new Feature<Geometry>({
+        feature_type: 'suggestion',
+        engine: alvo.get('engine'),
+        area_ha: Number(areaHa(p).toFixed(2)),
+      });
+      s.setGeometry(this.geom(p));
+      s.setId(`${alvo.getId()}-c${Date.now()}-${i}`);
+      this.fonte.addFeature(s);
+      return s;
+    });
+    this.contarSugestoes();
+    this.mostrarNota(
+      ehPiquete
+        ? `${rotulo(alvo)} dividido: ${[alvo, ...novos].map((f) => rotulo(f)).join(' e ')}.`
+        : `Sugestão dividida em ${pedacos.length}.`,
+    );
+    this.selecionar(alvo);
+    this.registrarPasso();
+  }
+
   protected iniciarAlfinete(): void {
     this.iniciarDesenho('alfinete');
   }
@@ -945,12 +1012,15 @@ export class Mapa implements AfterViewInit, OnDestroy {
       return;
     }
     // No mouse: clica nos cantos. Durante o desenho, toque duplo não dá zoom.
-    this.draw = new Draw({ type: tipo === 'piquete' ? 'Polygon' : 'Point' });
+    this.draw = new Draw({ type: tipo === 'piquete' ? (this.corte() ? 'LineString' : 'Polygon') : 'Point' });
     this.zoomDuploToque(false);
     this.draw.on('drawend', (evt) => {
       const f = evt.feature as Feature<Geometry>;
       // Deixa o OpenLayers terminar o evento antes de mexer na fonte.
-      setTimeout(() => (tipo === 'piquete' ? this.concluirPiquete(f) : this.concluirAlfinete(f)));
+      const alvo = this.corte() ? this.alvoCorte : undefined;
+      setTimeout(() =>
+        alvo ? this.dividir(alvo, f) : tipo === 'piquete' ? this.concluirPiquete(f) : this.concluirAlfinete(f),
+      );
       this.encerrarDesenho();
     });
     this.grudouEm.clear();
@@ -1059,10 +1129,12 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.fonteMira.clear();
     const pts = this.pontos;
     for (const c of pts) this.fonteMira.addFeature(new Feature(new Point(c)));
-    if (pts.length >= 3) this.fonteMira.addFeature(new Feature(new Polygon([[...pts, pts[0]]])));
-    else if (pts.length === 2) this.fonteMira.addFeature(new Feature(new LineString(pts)));
+    const linha = this.corte();
+    if (pts.length >= 3 && !linha) this.fonteMira.addFeature(new Feature(new Polygon([[...pts, pts[0]]])));
+    else if (pts.length >= 2) this.fonteMira.addFeature(new Feature(new LineString(pts)));
     if (p && pts.length) {
-      const previa = new Feature(new LineString(pts.length >= 2 ? [pts[pts.length - 1], p.c, pts[0]] : [pts[0], p.c]));
+      const ult = pts[pts.length - 1];
+      const previa = new Feature(new LineString(pts.length >= 2 && !linha ? [ult, p.c, pts[0]] : [ult, p.c]));
       previa.set('previa', true);
       this.fonteMira.addFeature(previa);
     }
@@ -1083,6 +1155,17 @@ export class Mapa implements AfterViewInit, OnDestroy {
   }
 
   private fecharMira(): void {
+    const alvo = this.corte() ? this.alvoCorte : undefined;
+    if (alvo) {
+      if (this.pontos.length < 2) {
+        this.mostrarNota('Marque pelo menos 2 pontos, de uma borda à outra.');
+        return;
+      }
+      const linha = new Feature<Geometry>(new LineString(this.pontos));
+      this.encerrarDesenho();
+      this.dividir(alvo, linha);
+      return;
+    }
     if (this.pontos.length < 3) {
       this.mostrarNota('Marque pelo menos 3 cantos.');
       return;
@@ -1194,6 +1277,8 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.draw = undefined;
     this.snapDesenho = undefined;
     this.limparMira();
+    this.corte.set(false);
+    this.alvoCorte = undefined;
     this.modo.set('parado');
     this.select?.setActive(true);
     this.modify?.setActive(true);

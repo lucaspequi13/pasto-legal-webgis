@@ -2,8 +2,8 @@
  * Regras de desenho do WebGIS (decisões de 06/11 e 19/11). Cada caso aqui é uma
  * decisão: se alguém mudar regras.ts e quebrar uma delas, o teste avisa qual.
  */
-import { area, point, polygon } from '@turf/turf';
-import { LASCA_M2, aplicarCerca, consertar, pontoDentro, resolverSobreposicao } from './regras';
+import { area, lineString, point, polygon } from '@turf/turf';
+import { LASCA_M2, aplicarCerca, consertar, dividirPorLinha, pontoDentro, resolverSobreposicao } from './regras';
 
 // ~0,001° ≈ 110 m perto de Goiás. Fazenda de ~1,1 km x 1,1 km.
 const d = 0.001;
@@ -96,5 +96,22 @@ describe('alfinete', () => {
   it('dentro da fazenda é aceito; fora é recusado', () => {
     expect(pontoDentro(point([x(5), y(5)]), cerca)).toBe(true);
     expect(pontoDentro(point([x(20), y(20)]), cerca)).toBe(false);
+  });
+});
+
+describe('✂ dividir por linha', () => {
+  const area10 = quadrado(x(0), y(0), x(10), y(10));
+  it('linha de borda a borda divide em 2, sem perder área', () => {
+    const pedacos = dividirPorLinha(area10, lineString([[x(-1), y(3)], [x(11), y(3)]]));
+    expect(pedacos).toHaveLength(2);
+    expect(ha(pedacos[0])).toBeGreaterThan(ha(pedacos[1])); // maior primeiro
+    expect(ha(pedacos[0]) + ha(pedacos[1])).toBeCloseTo(ha(area10), 1);
+  });
+  it('linha que não atravessa não divide', () => {
+    expect(dividirPorLinha(area10, lineString([[x(-1), y(3)], [x(5), y(3)]]))).toHaveLength(0);
+  });
+  it('linha em zigue-zague pode dar 3 pedaços', () => {
+    const z = lineString([[x(-1), y(2)], [x(11), y(2)], [x(11), y(6)], [x(-1), y(6)]]);
+    expect(dividirPorLinha(area10, z)).toHaveLength(3);
   });
 });

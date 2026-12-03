@@ -70,14 +70,22 @@
     }
     @case ('piquete') {
       @if (mira()) {
-        <span class="dica">Mova o mapa até um canto do pasto e toque em <b>+ Ponto</b>.</span>
+        <span class="dica">
+          @if (corte()) { ✂ Risque de uma borda à outra: mova o mapa e toque em <b>+ Ponto</b>. }
+          @else { Mova o mapa até um canto do pasto e toque em <b>+ Ponto</b>. }
+        </span>
         <button type="button" class="btn primario" (click)="marcarPonto()">+ Ponto</button>
         <button type="button" class="btn pequeno" (click)="desfazerPonto()" [disabled]="!nPontos()" aria-label="Desfazer ponto">↶</button>
-        <button type="button" class="btn concluir" (click)="fecharPiquete()" [disabled]="nPontos() < 3">✓ Fechar</button>
+        <button type="button" class="btn concluir" (click)="fecharPiquete()" [disabled]="nPontos() < (corte() ? 2 : 3)">
+          {{ corte() ? '✂ Cortar' : '✓ Fechar' }}
+        </button>
       } @else {
-        <span class="dica">Clique nos cantos · duplo clique fecha · Backspace desfaz · Esc cancela</span>
+        <span class="dica">
+          @if (corte()) { ✂ Clique de uma borda à outra · duplo clique corta · Esc cancela }
+          @else { Clique nos cantos · duplo clique fecha · Backspace desfaz · Esc cancela }
+        </span>
         <button type="button" class="btn" (click)="desfazerPonto()">↶ Desfazer ponto</button>
-        <button type="button" class="btn concluir" (click)="fecharPiquete()">✓ Fechar piquete</button>
+        <button type="button" class="btn concluir" (click)="fecharPiquete()">{{ corte() ? '✂ Cortar' : '✓ Fechar piquete' }}</button>
       }
       <button type="button" class="btn ima" [class.desligado]="!ima()" (click)="alternarIma()"
               role="switch" [attr.aria-checked]="ima()"><span class="chave" aria-hidden="true"></span>Grudar Piquetes</button>
@@ -110,7 +118,10 @@
         <button type="button" class="btn concluir" (click)="aceitarSelecionada()">✓ É piquete</button>
         <button type="button" class="btn" (click)="recusarSelecionada()">✗ Não é</button>
       </div>
-      <button type="button" class="btn" (click)="iniciarJuntar()">Juntar com vizinho</button>
+      <div class="acoes-cartao">
+        <button type="button" class="btn" (click)="iniciarDividir()">✂ Dividir</button>
+        <button type="button" class="btn" (click)="iniciarJuntar()">Juntar</button>
+      </div>
     } @else {
     @if (sel.tipo === 'pin') {
       <label>Tipo
@@ -131,7 +142,10 @@
       @else { Arraste o alfinete para mudar de lugar. }
     </p>
     @if (sel.tipo === 'paddock') {
-      <button type="button" class="btn" (click)="iniciarJuntar()">Juntar com vizinho</button>
+      <div class="acoes-cartao">
+        <button type="button" class="btn" (click)="iniciarDividir()">✂ Dividir</button>
+        <button type="button" class="btn" (click)="iniciarJuntar()">Juntar</button>
+      </div>
     }
     <button type="button" class="btn perigo" (click)="apagarSelecionado()">Apagar</button>
     }
