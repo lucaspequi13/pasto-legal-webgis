@@ -17,7 +17,9 @@ import type { SnapEvent } from 'ol/events/SnapEvent';
 import Select from 'ol/interaction/Select';
 import Modify from 'ol/interaction/Modify';
 import DoubleClickZoom from 'ol/interaction/DoubleClickZoom';
-import { simplify } from '@turf/turf';
+import { LineString, Point, Polygon } from 'ol/geom';
+import type { EventsKey } from 'ol/events';
+import { unByKey } from 'ol/Observable';
 import { click } from 'ol/events/condition';
 import type { Feature as GjFeature, Geometry as GjGeometry, Point as GjPoint } from 'geojson';
 import { environment } from '../../environments/environment';
@@ -233,6 +235,19 @@ export class Mapa implements AfterViewInit, OnDestroy {
   protected readonly ima = signal(lerIma());
   /** Onde o último desenho/edição grudou (para o aviso "Grudou no Piquete 2"). */
   private grudouEm = new Set<string>();
+
+  // ---- desenho com mira (celular): a mira fica no meio da tela, o mapa se move por baixo ----
+  /** true enquanto desenha um piquete pela mira. */
+  protected readonly mira = signal(false);
+  /** Quantos cantos já foram marcados. */
+  protected readonly nPontos = signal(0);
+  /** A mira está em cima de uma cerca ou piquete (o ponto vai grudar). */
+  protected readonly miraGruda = signal(false);
+  private pontos: number[][] = [];
+  private grudouPonto: (string | null)[] = [];
+  private fonteMira = new VectorSource();
+  private camadaMira?: VectorLayer;
+  private ouvinteMira?: EventsKey;
 
   /** Tela de toque (celular/tablet): desenho "segura e arrasta" e alvos maiores. */
   protected readonly toque = window.matchMedia?.('(pointer: coarse)')?.matches ?? false;
@@ -879,9 +894,14 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.select?.setActive(false);
     this.modify?.setActive(false);
 
-    // No toque: "segura e arrasta" (mão livre) — encosta o dedo, contorna o pasto e solta.
+    // No toque, piquete é pela mira: o mapa anda livre e "+ Ponto" marca o canto que está
+    // sob a mira (preciso em lugar apertado; o dedo não tapa o ponto).
+    if (tipo === 'piquete' && this.toque) {
+      this.iniciarMira();
+      return;
+    }
     // No mouse: clica nos cantos. Durante o desenho, toque duplo não dá zoom.
-    this.draw = new Draw({ type: tipo === 'piquete' ? 'Polygon' : 'Point', freehand: tipo === 'piquete' && this.toque });
+    this.draw = new Draw({ type: tipo === 'piquete' ? 'Polygon' : 'Point' });
     this.zoomDuploToque(false);
     this.draw.on('drawend', (evt) => {
       const f = evt.feature as Feature<Geometry>;
@@ -898,11 +918,6 @@ export class Mapa implements AfterViewInit, OnDestroy {
   }
 
   private concluirPiquete(f: Feature<Geometry>): void {
-    if (this.toque) {
-      // Traço de dedo tem centenas de pontos tremidos: suaviza (~2 m) antes das regras.
-      const suave = simplify(this.poly(f), { tolerance: 0.00002, highQuality: true });
-      f.setGeometry(this.geom(suave));
-    }
     f.set('feature_type', 'paddock');
     f.set('display_number', this.proximoNumero());
     this.fonte.addFeature(f);
@@ -940,6 +955,111 @@ export class Mapa implements AfterViewInit, OnDestroy {
     this.atualizarCartao();
   }
 
+  // ---------- mira ----------
+
+  private iniciarMira(): void {
+    if (!this.map) return;
+    this.pontos = [];
+    this.grudouPonto = [];
+    this.fonteMira.clear();
+    this.camadaMira = new VectorLayer({
+      source: this.fonteMira,
+      zIndex: 50,
+      style: (f) => {
+        const t = f.getGeometry()?.getType();
+        if (t === 'Point') {
+          return new Style({
+            image: new CircleStyle({ radius: 6, fill: new Fill({ color: '#FF8A00' }), stroke: new Stroke({ color: '#fff', width: 2 }) }),
+          });
+        }
+        if (f.get('previa')) return new Style({ stroke: new Stroke({ color: '#FFFFFF', width: 2, lineDash: [6, 6] }) });
+        return new Style({
+          stroke: new Stroke({ color: '#FF8A00', width: 3 }),
+          fill: new Fill({ color: 'rgba(255, 138, 0, 0.18)' }),
+        });
+      },
+    });
+    this.map.addLayer(this.camadaMira);
+    this.grudouEm.clear();
+    this.snapDesenho = this.novoSnap();
+    this.snapDesenho.setActive(false); // só usamos o snapTo; não mexe nos toques do mapa
+    this.map.addInteraction(this.snapDesenho);
+    this.ouvinteMira = this.map.getView().on('change:center', () => this.atualizarMira());
+    this.nPontos.set(0);
+    this.mira.set(true);
+    this.modo.set('piquete');
+    this.atualizarMira();
+  }
+
+  /** Onde o próximo ponto cai: o centro da tela, grudado na cerca/vizinho se estiver perto. */
+  private pontoDaMira(): { c: number[]; onde: string | null } | null {
+    const map = this.map;
+    const centro = map?.getView().getCenter();
+    if (!map || !centro) return null;
+    if (this.ima() && this.snapDesenho) {
+      const r = this.snapDesenho.snapTo(map.getPixelFromCoordinate(centro), centro, map);
+      if (r?.vertex) {
+        const f = r.feature;
+        const onde = f ? (f.get('feature_type') === 'rural_property' ? 'na cerca' : `no ${rotulo(f as Feature<Geometry>)}`) : null;
+        return { c: [...r.vertex], onde };
+      }
+    }
+    return { c: [...centro], onde: null };
+  }
+
+  /** Redesenha a prévia: cantos marcados + linha tracejada até a mira. */
+  private atualizarMira(): void {
+    const p = this.pontoDaMira();
+    this.miraGruda.set(!!p?.onde);
+    this.fonteMira.clear();
+    const pts = this.pontos;
+    for (const c of pts) this.fonteMira.addFeature(new Feature(new Point(c)));
+    if (pts.length >= 3) this.fonteMira.addFeature(new Feature(new Polygon([[...pts, pts[0]]])));
+    else if (pts.length === 2) this.fonteMira.addFeature(new Feature(new LineString(pts)));
+    if (p && pts.length) {
+      const previa = new Feature(new LineString(pts.length >= 2 ? [pts[pts.length - 1], p.c, pts[0]] : [pts[0], p.c]));
+      previa.set('previa', true);
+      this.fonteMira.addFeature(previa);
+    }
+  }
+
+  protected marcarPonto(): void {
+    const p = this.pontoDaMira();
+    if (!p) return;
+    const ult = this.pontos[this.pontos.length - 1];
+    if (ult && Math.hypot(ult[0] - p.c[0], ult[1] - p.c[1]) < 0.5) {
+      this.mostrarNota('Mova o mapa até o próximo canto antes de marcar.');
+      return;
+    }
+    this.pontos.push(p.c);
+    this.grudouPonto.push(p.onde);
+    this.nPontos.set(this.pontos.length);
+    this.atualizarMira();
+  }
+
+  private fecharMira(): void {
+    if (this.pontos.length < 3) {
+      this.mostrarNota('Marque pelo menos 3 cantos.');
+      return;
+    }
+    const f = new Feature<Geometry>(new Polygon([[...this.pontos, this.pontos[0]]]));
+    for (const onde of this.grudouPonto) if (onde) this.grudouEm.add(onde);
+    this.encerrarDesenho();
+    this.concluirPiquete(f);
+  }
+
+  private limparMira(): void {
+    if (this.ouvinteMira) unByKey(this.ouvinteMira);
+    this.ouvinteMira = undefined;
+    if (this.camadaMira) this.map?.removeLayer(this.camadaMira);
+    this.camadaMira = undefined;
+    this.fonteMira.clear();
+    this.pontos = [];
+    this.grudouPonto = [];
+    this.nPontos.set(0);
+    this.mira.set(false);
+  }
+
   @HostListener('document:keydown.escape')
   protected cancelarDesenho(): void {
     if (this.modo() === 'juntar') {
@@ -951,7 +1071,15 @@ export class Mapa implements AfterViewInit, OnDestroy {
   }
 
   protected desfazerPonto(): void {
-    if (this.modo() === 'piquete') this.draw?.removeLastPoint();
+    if (this.modo() !== 'piquete') return;
+    if (this.mira()) {
+      this.pontos.pop();
+      this.grudouPonto.pop();
+      this.nPontos.set(this.pontos.length);
+      this.atualizarMira();
+      return;
+    }
+    this.draw?.removeLastPoint();
   }
 
   @HostListener('document:keydown.backspace', ['$event'])
@@ -963,7 +1091,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
 
   /** Snap que anota onde grudou (cerca ou nome do piquete). */
   private novoSnap(): Snap {
-    const snap = new Snap({ source: this.fonte, pixelTolerance: this.toque ? 16 : 12 });
+    const snap = new Snap({ source: this.fonte, pixelTolerance: this.toque ? 10 : 12 });
     snap.on('snap', (e: SnapEvent) => {
       const f = e.feature;
       if (!f || f === this.selecionadoAtual()) return;
@@ -977,7 +1105,8 @@ export class Mapa implements AfterViewInit, OnDestroy {
     const ligado = !this.ima();
     this.ima.set(ligado);
     this.snapEdicao?.setActive(ligado);
-    this.snapDesenho?.setActive(ligado);
+    this.snapDesenho?.setActive(ligado && !this.mira()); // na mira o ímã é aplicado no "+ Ponto"
+    if (this.mira()) this.atualizarMira();
     try {
       localStorage.setItem('webgis-ima', ligado ? 'on' : 'off');
     } catch {
@@ -1003,7 +1132,9 @@ export class Mapa implements AfterViewInit, OnDestroy {
 
   /** Botão "✓ Fechar piquete" (desenho por cantos). */
   protected fecharPiquete(): void {
-    if (this.modo() === 'piquete') this.draw?.finishDrawing();
+    if (this.modo() !== 'piquete') return;
+    if (this.mira()) this.fecharMira();
+    else this.draw?.finishDrawing();
   }
 
   protected recarregar(): void {
@@ -1017,6 +1148,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
     if (this.snapDesenho) this.map?.removeInteraction(this.snapDesenho);
     this.draw = undefined;
     this.snapDesenho = undefined;
+    this.limparMira();
     this.modo.set('parado');
     this.select?.setActive(true);
     this.modify?.setActive(true);

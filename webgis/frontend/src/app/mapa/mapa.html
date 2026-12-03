@@ -52,6 +52,10 @@
   </div>
 }
 
+@if (mira()) {
+  <div class="mira" [class.gruda]="miraGruda()" aria-hidden="true"></div>
+}
+
 <!-- Barra de ações -->
 @if (!somenteLeitura()) {
 <div class="barra">
@@ -65,8 +69,11 @@
       </div>
     }
     @case ('piquete') {
-      @if (toque) {
-        <span class="dica">Encoste o dedo, contorne o pasto e solte para fechar.</span>
+      @if (mira()) {
+        <span class="dica">Mova o mapa até um canto do pasto e toque em <b>+ Ponto</b>.</span>
+        <button type="button" class="btn primario" (click)="marcarPonto()">+ Ponto</button>
+        <button type="button" class="btn pequeno" (click)="desfazerPonto()" [disabled]="!nPontos()" aria-label="Desfazer ponto">↶</button>
+        <button type="button" class="btn concluir" (click)="fecharPiquete()" [disabled]="nPontos() < 3">✓ Fechar</button>
       } @else {
         <span class="dica">Clique nos cantos · duplo clique fecha · Backspace desfaz · Esc cancela</span>
         <button type="button" class="btn" (click)="desfazerPonto()">↶ Desfazer ponto</button>
