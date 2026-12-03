@@ -17,6 +17,7 @@ import type { SnapEvent } from 'ol/events/SnapEvent';
 import Select from 'ol/interaction/Select';
 import Modify from 'ol/interaction/Modify';
 import DoubleClickZoom from 'ol/interaction/DoubleClickZoom';
+import { getArea } from 'ol/sphere';
 import { LineString, Point, Polygon } from 'ol/geom';
 import type { EventsKey } from 'ol/events';
 import { unByKey } from 'ol/Observable';
@@ -29,6 +30,8 @@ import {
   aplicarCerca,
   areaHa,
   consertar,
+  diferenca,
+  interseccao,
   partes,
   pontoDentro,
   resolverSobreposicao,
@@ -98,9 +101,18 @@ function rotulo(f: FeatureLike): string {
   return `Piquete ${f.get('display_number') ?? '?'}`;
 }
 
+/** "2,4 ha" da geometria (no mapa, em metros Web Mercator; getArea corrige para a área real). */
+function haTexto(f: FeatureLike): string {
+  const g = f.getGeometry();
+  if (!g || !('getCoordinates' in g)) return '';
+  const ha = getArea(g as Geometry) / 10_000;
+  return `${ha.toLocaleString('pt-BR', { maximumFractionDigits: ha < 10 ? 1 : 0 })} ha`;
+}
+
 function texto(f: FeatureLike, tamanho: number, deslocY = 0): Text {
+  const comArea = f.get('feature_type') === 'paddock';
   return new Text({
-    text: rotulo(f),
+    text: comArea ? `${rotulo(f)}\n${haTexto(f)}` : rotulo(f),
     overflow: true,
     offsetY: deslocY,
     font: `bold ${tamanho}px system-ui, sans-serif`,
@@ -133,6 +145,7 @@ function estiloFeicao(f: FeatureLike): Style {
     stroke: new Stroke({ color: '#FFFFFF', width: 2 }),
     fill: new Fill({ color: 'rgba(255, 255, 255, 0.15)' }),
     text: texto(f, 14),
+    zIndex: 20, // piquete sempre por cima das sugestões (5): dá para tocar nele
   });
 }
 
@@ -662,6 +675,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
         const ok = f.get('feature_type') === 'pin' ? this.alfineteDentro(f) : this.aplicarRegras(f);
         const original = originais.get(f);
         if (!ok && original) f.setGeometry(original);
+        if (ok) this.recortarSugestoes(f);
       });
       originais.clear();
       this.avisarGrudou();
@@ -769,6 +783,35 @@ export class Mapa implements AfterViewInit, OnDestroy {
 
   // ---------- sugestões do segmentador ("tocar para aceitar") ----------
 
+  /**
+   * O piquete "manda" nas sugestões: tira dele a parte que está em cima de uma sugestão.
+   * O que sobra da sugestão continua sugestão (se sobrar em 2 pedaços, vira 2 sugestões).
+   */
+  private recortarSugestoes(piquete: Feature<Geometry>): void {
+    if (piquete.get('feature_type') !== 'paddock' || !this.fonte.hasFeature(piquete)) return;
+    const p = this.poly(piquete);
+    for (const s of this.sugestoes()) {
+      const sp = this.poly(s);
+      if (!interseccao(sp, p)) continue;
+      const resto = diferenca(sp, p);
+      const pedacos = resto ? partes(resto).filter((x) => areaHa(x) * 10_000 >= LASCA_M2) : [];
+      if (!pedacos.length) {
+        this.fonte.removeFeature(s);
+        continue;
+      }
+      pedacos.forEach((pedaco, i) => {
+        const alvo = i === 0 ? s : new Feature<Geometry>({ feature_type: 'suggestion', engine: s.get('engine') });
+        if (i > 0) {
+          alvo.setId(`${s.getId()}-${i}`);
+          this.fonte.addFeature(alvo);
+        }
+        alvo.setGeometry(this.geom(pedaco));
+        alvo.set('area_ha', Number(areaHa(pedaco).toFixed(2)));
+      });
+    }
+    this.contarSugestoes();
+  }
+
   private sugestoes(): Feature<Geometry>[] {
     return this.fonte.getFeatures().filter((f) => f.get('feature_type') === 'suggestion');
   }
@@ -788,6 +831,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
       if (this.fonte.hasFeature(f)) this.fonte.removeFeature(f);
       return false;
     }
+    this.recortarSugestoes(f);
     return true;
   }
 
@@ -927,6 +971,7 @@ export class Mapa implements AfterViewInit, OnDestroy {
     }
     if (!this.nota()) this.avisarGrudou();
     else this.grudouEm.clear();
+    this.recortarSugestoes(f);
     if (this.fonte.hasFeature(f)) this.selecionar(f);
     this.registrarPasso();
   }
